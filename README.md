@@ -142,8 +142,8 @@ class YourController
 
 ```php
 use Freema\GA4MeasurementProtocolBundle\Client\AnalyticsRegistryInterface;
-use Freema\GA4MeasurementProtocolBundle\Event\PurchaseEvent;
-use Freema\GA4MeasurementProtocolBundle\Event\Item;
+use Freema\GA4MeasurementProtocolBundle\Domain\Item;
+use Freema\GA4MeasurementProtocolBundle\Event\Ecommerce\PurchaseEvent;
 
 class YourController
 {
@@ -156,6 +156,8 @@ class YourController
         $purchaseEvent = new PurchaseEvent();
         $purchaseEvent->setTransactionId($order->getOrderNumber());
         $purchaseEvent->setValue($order->getTotal());
+        // GA4 requires a currency whenever a value is sent
+        $purchaseEvent->setCurrency('EUR');
         $purchaseEvent->setTax($order->getTax());
         $purchaseEvent->setShipping($order->getShippingCost());
         
@@ -185,11 +187,11 @@ The bundle provides a variety of pre-defined event types that match GA4's standa
 ### E-commerce Events
 
 ```php
-use Freema\GA4MeasurementProtocolBundle\Event\Ecommerce\ViewItemEvent;
+use Freema\GA4MeasurementProtocolBundle\Domain\Item;
 use Freema\GA4MeasurementProtocolBundle\Event\Ecommerce\AddToCartEvent;
 use Freema\GA4MeasurementProtocolBundle\Event\Ecommerce\BeginCheckoutEvent;
-use Freema\GA4MeasurementProtocolBundle\Event\PurchaseEvent;
-use Freema\GA4MeasurementProtocolBundle\Event\Item;
+use Freema\GA4MeasurementProtocolBundle\Event\Ecommerce\PurchaseEvent;
+use Freema\GA4MeasurementProtocolBundle\Event\Ecommerce\ViewItemEvent;
 
 // Create item
 $item = new Item();
@@ -203,18 +205,21 @@ $item->setItemCategory('Category');
 // View item
 $viewItemEvent = new ViewItemEvent();
 $viewItemEvent->setValue(29.99);
+$viewItemEvent->setCurrency('EUR');
 $viewItemEvent->addItem($item);
 $analytics->addEvent($viewItemEvent);
 
 // Add to cart
 $addToCartEvent = new AddToCartEvent();
 $addToCartEvent->setValue(29.99);
+$addToCartEvent->setCurrency('EUR');
 $addToCartEvent->addItem($item);
 $analytics->addEvent($addToCartEvent);
 
 // Begin checkout
 $beginCheckoutEvent = new BeginCheckoutEvent();
 $beginCheckoutEvent->setValue(29.99);
+$beginCheckoutEvent->setCurrency('EUR');
 $beginCheckoutEvent->addItem($item);
 $analytics->addEvent($beginCheckoutEvent);
 
@@ -222,6 +227,7 @@ $analytics->addEvent($beginCheckoutEvent);
 $purchaseEvent = new PurchaseEvent();
 $purchaseEvent->setTransactionId('ORDER123');
 $purchaseEvent->setValue(29.99);
+$purchaseEvent->setCurrency('EUR');
 $purchaseEvent->setTax(6.00);
 $purchaseEvent->addItem($item);
 $analytics->addEvent($purchaseEvent);
@@ -299,7 +305,7 @@ class SpecialOfferViewEvent extends AbstractEvent
 
 Client ID is required by GA4 to identify unique users. The bundle will:
 
-1. Try to get it from the `_ga` cookie
+1. Try to get it from the `_ga` cookie. When the cookie is missing, the default handler generates a random client ID for that request, so GA4 counts such a visitor as a new user every time. Set the client ID yourself (options 2 to 4) wherever the cookie is not available, for example in webhooks, cron jobs and queue workers.
 2. Use a fixed value if configured:
    ```yaml
    client_id: '555.123456789'
@@ -348,6 +354,7 @@ Session ID helps GA4 group events that happen in the same session. The bundle ca
    // Cookie format: _ga_NX8H4907NJ=GS1.1.1743566249.16.0.1743566249.60.0.181542193
    // The session ID is 1743566249 in this example
    ```
+   Without that cookie no `session_id` is sent. The PHP session ID is never used: it is a login credential, and GA4 only accepts a numeric `session_id`.
 2. Accept a programmatic value:
    ```php
    $analytics->setSessionId('your-session-id');
@@ -362,6 +369,10 @@ Session ID helps GA4 group events that happen in the same session. The bundle ca
        }
    }
    ```
+
+## Long-running Processes
+
+Under FrankenPHP worker mode, RoadRunner, Swoole or Symfony Messenger the same client serves many requests. The registry is reset between requests (`kernel.reset`): queued events and the client, user and session IDs you set by hand are cleared, and a `client_id` from the configuration is applied again. Events of a failed `send()` are dropped, they are not retried with the next `send()`.
 
 ## Debug Mode
 

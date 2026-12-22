@@ -2,9 +2,17 @@
 
 This document describes breaking changes and how to upgrade from one version to another.
 
-## Upgrading from v1.x to v2.0
+## Upgrading to 1.2.2
 
-Version 2.0 introduces a completely revamped API with an event-based architecture. This is a significant departure from the previous approach.
+1.2.2 is a security and bug fix release. Nothing changes in the public API, but three behaviours do:
+
+- **The PHP session ID is no longer sent to Google.** Up to 1.2.1 the default handlers used `session_id()` when the GA cookies were missing: as the `session_id` event parameter, and its digits as the client ID. Now no `session_id` is sent in that case and the client ID is random. If you relied on the fallback to group events into a session, pass a numeric GA session ID with `setSessionId()` or a custom session ID handler.
+- **Events of a failed `send()` are dropped.** They used to stay in the queue and were sent with the next `send()`, in a long-running worker under another visitor's identity. Add the events again if you want to retry.
+- **Clients are reset between requests.** A client ID, user ID or session ID set with `setClientId()`, `setUserId()` or `setSessionId()` no longer survives into the next request of a long-running process. A `client_id` from the configuration is kept.
+
+## Upgrading from the legacy `AnalyticsGA4` API (0.x) to the event-based API (1.x)
+
+The 1.x releases use an event-based architecture. This is a significant departure from the legacy API. There is no 2.0 release; earlier versions of this guide called the event-based API "v2.0".
 
 ### Key Changes
 
@@ -18,8 +26,8 @@ Version 2.0 introduces a completely revamped API with an event-based architectur
    - Return type is now `AnalyticsClientInterface` instead of `AnalyticsGA4`
 
 3. **Client ID Handling**
-   - No longer generates random UUIDs as a fallback
-   - Will throw an exception if no client ID is available
+   - The default handler reads the `_ga` cookie and falls back to a random client ID for the request when the cookie is missing
+   - An exception is raised only when a custom client ID handler returns no client ID
 
 4. **No more Br33f dependency**
    - Removed dependency on the Br33f library
@@ -76,6 +84,7 @@ $analytics = $analyticsRegistry->getClient('front');
 $purchaseEvent = new PurchaseEvent();
 $purchaseEvent->setTransactionId($order->getId());
 $purchaseEvent->setValue($order->getTotal());
+$purchaseEvent->setCurrency('EUR');
 
 foreach ($order->getItems() as $item) {
     $product = new Item();
@@ -107,14 +116,14 @@ $event->addParameter('action', 'click');
 
 ### Client ID Management
 
-In v2.0, you must ensure a client ID is available either by:
+The default handler never fails: without a `_ga` cookie it generates a random client ID, and GA4 then counts the visitor as a new user on every request. To keep visitors stable, make a client ID available by:
 
 1. Setting it manually: `$analytics->setClientId('your-client-id')`
 2. Configuring it in YAML: `client_id: 'your-client-id'`
 3. Implementing a custom client ID handler that reliably returns a client ID
 4. Ensuring cookies are properly configured for the default handler
 
-If no client ID can be determined, an exception will be thrown.
+If a custom client ID handler returns nothing, `send()` does not throw: it logs the error and returns an `AnalyticsUrl` with an `error` parameter.
 
 ## Additional Resources
 

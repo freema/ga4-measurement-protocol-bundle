@@ -4,18 +4,23 @@ declare(strict_types=1);
 
 namespace Freema\GA4MeasurementProtocolBundle\Tests\Client;
 
+use Freema\GA4MeasurementProtocolBundle\Analytics\AnalyticsClient;
 use Freema\GA4MeasurementProtocolBundle\Analytics\AnalyticsClientInterface;
 use Freema\GA4MeasurementProtocolBundle\Client\AnalyticsRegistry;
+use Freema\GA4MeasurementProtocolBundle\Event\PageViewEvent;
 use Freema\GA4MeasurementProtocolBundle\Exception\ClientConfigKeyDontNotRegisteredException;
 use Freema\GA4MeasurementProtocolBundle\Http\HttpClientInterface;
 use Freema\GA4MeasurementProtocolBundle\Provider\CustomClientIdHandler;
 use Freema\GA4MeasurementProtocolBundle\Provider\CustomSessionIdHandler;
 use Freema\GA4MeasurementProtocolBundle\Provider\CustomUserIdHandler;
+use Freema\GA4MeasurementProtocolBundle\Provider\DefaultSessionIdHandler;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Psr\Log\LoggerInterface;
+use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\HttpClient\ResponseInterface;
 
 class AnalyticsRegistryTest extends TestCase
 {
@@ -115,5 +120,81 @@ class AnalyticsRegistryTest extends TestCase
     {
         $this->expectException(ClientConfigKeyDontNotRegisteredException::class);
         $this->registry->getClient('unknown_client');
+    }
+
+    public function testEachClientReadsTheSessionOfItsOwnProperty(): void
+    {
+        $request = Request::create('https://example.com');
+        $request->cookies->set('_ga_AAA111', 'GS1.1.1111111111.1.0.1111111111.0.0.0');
+        $request->cookies->set('_ga_BBB222', 'GS1.1.2222222222.1.0.2222222222.0.0.0');
+        $requestStack = new RequestStack();
+        $requestStack->push($request);
+
+        $registry = new AnalyticsRegistry(
+            [
+                'a' => ['tracking_id' => 'G-AAA111'],
+                'b' => ['tracking_id' => 'G-BBB222'],
+            ],
+            $this->httpClient,
+            $this->eventDispatcher,
+            $requestStack,
+            $this->defaultClientIdHandler,
+            null,
+            null,
+            new DefaultSessionIdHandler($requestStack),
+        );
+
+        /** @var AnalyticsClient $clientA */
+        $clientA = $registry->getClient('a');
+        /** @var AnalyticsClient $clientB */
+        $clientB = $registry->getClient('b');
+
+        $this->assertNotSame($clientA->getSessionIdHandler(), $clientB->getSessionIdHandler());
+        $this->assertSame('1111111111', $clientA->getSessionIdHandler()?->buildSessionId());
+        $this->assertSame('2222222222', $clientB->getSessionIdHandler()?->buildSessionId());
+    }
+
+    public function testResetClearsVisitorStateAndKeepsTheConfiguredClient(): void
+    {
+        $registry = new AnalyticsRegistry(
+            ['front' => ['tracking_id' => 'G-TEST123', 'client_id' => 'configured-client', 'debug_mode' => true]],
+            $this->httpClient,
+            $this->eventDispatcher,
+            $this->requestStack,
+            $this->defaultClientIdHandler,
+        );
+
+        /** @var AnalyticsClient $client */
+        $client = $registry->getClient('front');
+        $client->setClientId('visitor-1')->setUserId('user-1')->setSessionId('111');
+        $client->addEvent(new PageViewEvent());
+
+        $registry->reset();
+
+        // Code that kept a reference to the client must see it reset as well
+        $this->assertSame($client, $registry->getClient('front'));
+        $this->assertTrue($client->isDebugMode());
+
+        $payload = null;
+        $response = $this->createMock(ResponseInterface::class);
+        $response->method('getStatusCode')->willReturn(204);
+        $response->method('getHeaders')->willReturn([]);
+        $response->method('getContent')->willReturn('');
+        $this->httpClient->method('sendGA4Request')->willReturnCallback(
+            function (string $trackingId, string $apiSecret, array $data) use (&$payload, $response) {
+                $payload = $data;
+
+                return $response;
+            }
+        );
+
+        $client->addEvent((new PageViewEvent())->addParameter('visitor', 'next'));
+        $client->send();
+
+        $this->assertIsArray($payload);
+        $this->assertSame('configured-client', $payload['client_id']);
+        $this->assertArrayNotHasKey('user_id', $payload);
+        $this->assertCount(1, $payload['events']);
+        $this->assertArrayNotHasKey('session_id', $payload['events'][0]['params']);
     }
 }

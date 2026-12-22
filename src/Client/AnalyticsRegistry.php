@@ -15,8 +15,9 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
-final class AnalyticsRegistry implements AnalyticsRegistryInterface
+final class AnalyticsRegistry implements AnalyticsRegistryInterface, ResetInterface
 {
     /** @var array<string, AnalyticsClientInterface> */
     private array $clients = [];
@@ -70,7 +71,10 @@ final class AnalyticsRegistry implements AnalyticsRegistryInterface
         $sessionIdHandler = isset($config['custom_session_id_handler'])
                            && $config['custom_session_id_handler'] instanceof CustomSessionIdHandler
             ? $config['custom_session_id_handler']
-            : $this->defaultSessionIdHandler;
+            // The default handler remembers the tracking ID of its client, so
+            // every client needs its own copy. A shared one reads the GA
+            // session cookie of whichever property was created last.
+            : (null !== $this->defaultSessionIdHandler ? clone $this->defaultSessionIdHandler : null);
 
         // Create the client
         $client = new AnalyticsClient(
@@ -85,10 +89,7 @@ final class AnalyticsRegistry implements AnalyticsRegistryInterface
             $config['api_secret'] ?? ''
         );
 
-        // Set client ID if provided
-        if (isset($config['client_id'])) {
-            $client->setClientId($config['client_id']);
-        }
+        $this->applyConfiguredClientId($client, $config);
 
         // Set debug mode if configured
         if (isset($config['debug_mode']) && $config['debug_mode']) {
@@ -97,5 +98,34 @@ final class AnalyticsRegistry implements AnalyticsRegistryInterface
 
         // Cache and return
         return $this->clients[$key] = $client;
+    }
+
+    /**
+     * Clear per-visitor state of all clients between requests (kernel.reset),
+     * so that a long-running worker does not carry queued events or IDs of
+     * one visitor over to the next. The instances are kept, code holding a
+     * reference to a client sees it reset too.
+     */
+    public function reset(): void
+    {
+        foreach ($this->clients as $key => $client) {
+            if (!$client instanceof ResetInterface) {
+                continue;
+            }
+
+            $client->reset();
+            $this->applyConfiguredClientId($client, $this->serviceMap[$key] ?? []);
+        }
+    }
+
+    /**
+     * @param array<string, mixed> $config
+     */
+    private function applyConfiguredClientId(AnalyticsClientInterface $client, array $config): void
+    {
+        $clientId = $config['client_id'] ?? null;
+        if (is_scalar($clientId)) {
+            $client->setClientId((string) $clientId);
+        }
     }
 }

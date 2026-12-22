@@ -20,6 +20,7 @@
         "psr/http-client": "^1.0",
         "php-http/discovery": "^1.14",
         "symfony/http-client-contracts": "^2.5|^3.0",
+        "symfony/service-contracts": "^2.5|^3.0",
         "nyholm/psr7": "^1.5"
     },
     "require-dev": {

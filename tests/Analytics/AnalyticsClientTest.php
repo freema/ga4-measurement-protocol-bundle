@@ -22,6 +22,7 @@ use Symfony\Component\HttpClient\Exception\TransportException;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
 use Symfony\Contracts\HttpClient\ResponseInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 class AnalyticsClientTest extends TestCase
 {
@@ -228,5 +229,53 @@ class AnalyticsClientTest extends TestCase
         $this->assertStringNotContainsString('secret456', $logger->dump());
         $this->assertStringContainsString('Idle timeout reached', $logger->dump());
         $this->assertStringNotContainsString('secret456', (string) json_encode($result->getParameters()));
+    }
+
+    public function testEventsOfAFailedSendAreNotSentWithTheNextOne(): void
+    {
+        $this->clientIdHandler->method('buildClientId')->willReturn('test-client-id');
+
+        $payloads = [];
+        $calls = 0;
+        $this->httpClient->method('sendGA4Request')->willReturnCallback(
+            function (string $trackingId, string $apiSecret, array $payload) use (&$payloads, &$calls) {
+                if (1 === ++$calls) {
+                    throw new TransportException('Idle timeout reached');
+                }
+                $payloads[] = $payload;
+
+                return $this->httpResponse;
+            }
+        );
+
+        // First visitor: the request to Google fails
+        $this->client->addEvent((new PageViewEvent())->addParameter('visitor', 'one'));
+        $failed = $this->client->send();
+        $this->assertArrayHasKey('error', $failed->getParameters());
+
+        // Second visitor on the same (long-running) client
+        $this->client->addEvent((new PageViewEvent())->addParameter('visitor', 'two'));
+        $this->client->send();
+
+        $this->assertCount(1, $payloads);
+        $this->assertCount(1, $payloads[0]['events']);
+        $this->assertSame('two', $payloads[0]['events'][0]['params']['visitor']);
+    }
+
+    public function testResetDropsQueuedEventsAndVisitorIdentity(): void
+    {
+        $this->clientIdHandler->method('buildClientId')->willReturn('handler-client-id');
+        $this->client->setClientId('visitor-1')->setUserId('user-1')->setSessionId('111');
+        $this->client->addEvent(new PageViewEvent());
+
+        $this->assertInstanceOf(ResetInterface::class, $this->client);
+        $this->client->reset();
+
+        // Nothing is left to send
+        $this->httpClient->expects($this->never())->method('sendGA4Request');
+        $result = $this->client->send();
+        $this->assertSame('No events to send', $result->getParameters()['error']);
+        $this->assertNull($result->getParameters()['debug_info']['client_id']);
+        $this->assertSame([], $this->client->getLastSentParameters());
     }
 }

@@ -18,11 +18,12 @@ use Psr\Log\LoggerInterface;
 use Psr\Log\NullLogger;
 use Symfony\Component\HttpFoundation\RequestStack;
 use Symfony\Contracts\EventDispatcher\EventDispatcherInterface;
+use Symfony\Contracts\Service\ResetInterface;
 
 /**
  * Core analytics client that handles sending events to GA4.
  */
-class AnalyticsClient implements AnalyticsClientInterface
+class AnalyticsClient implements AnalyticsClientInterface, ResetInterface
 {
     private string $trackingId;
     private string $apiSecret;
@@ -327,6 +328,11 @@ class AnalyticsClient implements AnalyticsClientInterface
             // Return enhanced analytics URL object with all the details
             return new AnalyticsUrl($url, $debugPayload);
         } catch (\Throwable $e) {
+            // Drop the queue: the client outlives the request in long-running
+            // workers, and events left here would be sent with the next
+            // visitor's identity
+            $this->events = [];
+
             // HTTP client errors quote the request URL, api_secret included
             $this->logger->error('Error sending GA4 request', SecretRedactor::logContext($e, $this->apiSecret));
 
@@ -343,6 +349,22 @@ class AnalyticsClient implements AnalyticsClientInterface
 
             return new AnalyticsUrl('', $errorPayload);
         }
+    }
+
+    /**
+     * Forget everything that belongs to one visitor: queued events and the
+     * client, user and session IDs set by hand. Configuration (tracking ID,
+     * API secret, debug mode) is kept.
+     *
+     * Called between requests in long-running processes, see AnalyticsRegistry::reset().
+     */
+    public function reset(): void
+    {
+        $this->events = [];
+        $this->clientId = null;
+        $this->userId = null;
+        $this->sessionId = null;
+        $this->lastSentParameters = [];
     }
 
     /**

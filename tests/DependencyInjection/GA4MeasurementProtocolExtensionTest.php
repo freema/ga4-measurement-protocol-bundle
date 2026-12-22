@@ -53,4 +53,16 @@ class GA4MeasurementProtocolExtensionTest extends TestCase
 
         $this->assertFalse($container->hasDefinition(GaRequestCollector::class));
     }
+
+    public function testTheRegistryIsResetBetweenRequests(): void
+    {
+        $container = new ContainerBuilder();
+
+        (new GA4MeasurementProtocolExtension())->load([self::CONFIG], $container);
+
+        $this->assertSame(
+            [['method' => 'reset']],
+            $container->getDefinition(AnalyticsRegistry::class)->getTag('kernel.reset')
+        );
+    }
 }

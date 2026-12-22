@@ -94,7 +94,9 @@ class GA4MeasurementProtocolExtension extends Extension
                 ->setArgument(4, new Reference(DefaultClientIdHandler::class))
                 ->setArgument(5, new Reference(DefaultCustomUserIdHandler::class))
                 ->setArgument(6, new Reference(LoggerInterface::class, ContainerBuilder::IGNORE_ON_INVALID_REFERENCE))
-                ->setArgument(7, new Reference(DefaultSessionIdHandler::class));
+                ->setArgument(7, new Reference(DefaultSessionIdHandler::class))
+                // Clears queued events and visitor IDs between requests
+                ->addTag('kernel.reset', ['method' => 'reset']);
 
             $container->setAlias(AnalyticsRegistryInterface::class, new Alias(AnalyticsRegistry::class, true));
 

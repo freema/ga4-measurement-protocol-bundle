@@ -32,20 +32,10 @@ class DefaultClientIdHandler implements CustomClientIdHandler
             }
         }
 
-        // If _ga cookie wasn't found or had invalid format, try session ID if available
-        if (PHP_SESSION_ACTIVE === session_status()) {
-            $sessionId = session_id();
-            if (!empty($sessionId)) {
-                // Make sure it's formatted properly for GA (numbers only)
-                $cleanSessionId = preg_replace('/[^0-9]/', '', $sessionId);
-                $cleanSessionId = (string) $cleanSessionId;
-                if (strlen($cleanSessionId) > 0) {
-                    return substr($cleanSessionId, 0, 10).'.'.time();
-                }
-            }
-        }
+        // The PHP session ID is deliberately not used as a fallback: it is a
+        // login credential and no part of it may be sent to Google.
 
-        // If all else fails, generate a UUID-like string
+        // No usable _ga cookie: generate a random client ID
         return sprintf(
             '%04x%04x.%04x%04x',
             mt_rand(0, 0xFFFF),

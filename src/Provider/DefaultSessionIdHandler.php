@@ -64,24 +64,17 @@ class DefaultSessionIdHandler implements CustomSessionIdHandler
             }
         }
 
-        // Fallback: try to get session_id from _ga_session cookie if exists
+        // Fallback: try to get session_id from _ga_session cookie if exists.
+        // GA4 only accepts a numeric session_id, anything else is dropped.
         if ($request->cookies->has('_ga_session')) {
-            $sessionIdValue = $request->cookies->get('_ga_session');
-            if (!empty($sessionIdValue)) {
-                return (string) $sessionIdValue;
+            $sessionIdValue = (string) $request->cookies->get('_ga_session');
+            if (ctype_digit($sessionIdValue)) {
+                return $sessionIdValue;
             }
         }
 
-        // If no specific session cookie found, check for active PHP session
-        if (PHP_SESSION_ACTIVE === session_status()) {
-            $sessionId = session_id();
-            if (false === $sessionId) {
-                return null;
-            }
-
-            return '' !== $sessionId ? $sessionId : null;
-        }
-
+        // No GA session is known. The PHP session ID is deliberately not used
+        // here: it is a login credential and must never be sent to Google.
         return null;
     }
 }

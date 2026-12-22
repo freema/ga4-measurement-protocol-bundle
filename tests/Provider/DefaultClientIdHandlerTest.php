@@ -26,7 +26,7 @@ class DefaultClientIdHandlerTest extends TestCase
         $this->assertEquals('1234567890.1234567890', $clientId);
     }
 
-    public function testBuildClientIdFromSession(): void
+    public function testThePhpSessionIdIsNotUsedToBuildTheClientId(): void
     {
         $request = Request::create('https://example.com');
         // No _ga cookie set
@@ -34,13 +34,19 @@ class DefaultClientIdHandlerTest extends TestCase
         $requestStack = new RequestStack();
         $requestStack->push($request);
 
-        // Cannot mock this easily since session_id() is a global function
-        $handler = new DefaultClientIdHandler($requestStack);
+        // Digits only, so that any part of it would be recognisable in the result
+        @session_id('9876501234987650123498765012');
+        @session_start();
+        $phpSessionId = session_id();
 
+        $handler = new DefaultClientIdHandler($requestStack);
         $clientId = $handler->buildClientId();
 
-        // Should use session_id() as fallback
+        @session_write_close();
+
+        $this->assertSame('9876501234987650123498765012', $phpSessionId);
         $this->assertNotNull($clientId);
+        $this->assertStringNotContainsString('9876501234', $clientId);
     }
 
     public function testBuildClientIdWithoutRequest(): void

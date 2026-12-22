@@ -104,21 +104,32 @@ class DefaultSessionIdHandlerTest extends TestCase
         $this->assertEquals('1757570945', $sessionId);
     }
 
-    public function testBuildSessionIdFromPhpSession(): void
+    public function testAnActivePhpSessionIsNeverUsedAsTheGaSessionId(): void
     {
         $request = Request::create('https://example.com');
-
         $this->requestStack->push($request);
 
+        // The PHP session ID is a login credential, it must not reach Google
         @session_start();
         @session_regenerate_id();
-        $expectedSessionId = session_id();
+        $phpSessionId = session_id();
 
         $sessionId = $this->handler->buildSessionId();
 
-        $this->assertEquals($expectedSessionId, $sessionId);
-
         @session_write_close();
+
+        $this->assertNotEmpty($phpSessionId);
+        $this->assertNull($sessionId);
+    }
+
+    public function testANonNumericGaSessionCookieIsIgnored(): void
+    {
+        $request = Request::create('https://example.com');
+        $request->cookies->set('_ga_session', 'abc123def');
+
+        $this->requestStack->push($request);
+
+        $this->assertNull($this->handler->buildSessionId());
     }
 
     public function testBuildSessionIdWithMalformedGaCookie(): void

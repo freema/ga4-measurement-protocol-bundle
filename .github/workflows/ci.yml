@@ -1,9 +1,8 @@
 name: CI
 
+# Manual runs only: checks run locally before a release (vendor/bin/php-cs-fixer,
+# vendor/bin/phpstan, vendor/bin/phpunit), Actions minutes are kept for releases.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
